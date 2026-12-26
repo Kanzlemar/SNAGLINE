@@ -139,6 +139,11 @@ def test_fail_open_false_propagates_sink_exception():
         monitor.ingest(_event())
 
 
+def test_monitor_rejects_invalid_state_backend():
+    with pytest.raises(ValueError, match="episode_lock"):
+        Monitor([], [], state_backend=object())
+
+
 def test_fail_open_one_bad_detector_does_not_block_others():
     good = RecordingSink()
     monitor = Monitor(

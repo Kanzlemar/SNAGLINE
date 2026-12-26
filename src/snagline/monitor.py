@@ -259,33 +259,75 @@ class Monitor:
 
     def __init__(
         self,
-        detectors: list[Any],
-        sinks: list[Any],
+        detectors: list[Any] | None = None,
+        sinks: list[Any] | None = None,
         *,
-        state_backend: Any = None,
         fail_open: bool = True,
-        policy: str = DEFAULT_POLICY,
+        state_backend: StateBackend | None = None,
+        policy: str | None = None,
         policy_callback: Callable[[FailureRisk], None] | None = None,
         halt_url: str | None = None,
-        halt_timeout_s: float = 1.0,
+        halt_timeout_s: float | None = None,
+        min_severity: float | None = None,
+        calibration_plan: CalibrationPlan | None = None,
+        config: Config | None = None,
     ) -> None:
-        if state_backend is not None and not callable(getattr(state_backend, "episode_lock", None)):
-            raise ValueError(
-                f"state_backend must expose a callable 'episode_lock' method; got {type(state_backend).__name__}"
-            )
-        self._detectors = list(detectors)
-        self._sinks = list(sinks)
-        self._state = state_backend if state_backend is not None else default_state_backend()
-        self._fail_open = bool(fail_open)
-        validate_policy(policy, policy_callback, halt_url)
-        self._policy = policy
-        self._policy_callback = policy_callback
-        self._halt_url = halt_url
-        self._halt_timeout_s = validate_halt_timeout_s(halt_timeout_s)
-        self._clocks: OrderedDict[str, _EpisodeClock] = OrderedDict()
-        self._locks_lru_lock = threading.Lock()
-        self._last_directive = HaltDirective()
+        cfg = config or Config()
+        if policy is not None:
+            validate_policy(policy)
+        if min_severity is not None:
+            validate_min_severity(min_severity)
+        if halt_timeout_s is not None:
+            validate_halt_timeout_s(halt_timeout_s)
+
+        self.detectors = list(detectors) if detectors is not None else []
+        self.sinks = list(sinks) if sinks is not None else []
+        self.fail_open = fail_open
+        self.state_backend = state_backend if state_backend is not None else default_state_backend()
+        if not hasattr(self.state_backend, "episode_lock"):
+            raise ValueError("state_backend must provide episode_lock")
+        self.policy = policy or cfg.policy
+        validate_policy(self.policy)
+        self.policy_callback = policy_callback
+        self.halt_url = halt_url or cfg.halt_url
+        self.halt_timeout_s = halt_timeout_s if halt_timeout_s is not None else cfg.halt_timeout_s
+        self.min_severity = min_severity if min_severity is not None else cfg.min_severity
+        self.calibration_plan = calibration_plan
+
+        self._lock = threading.Lock()
         self._metrics_lock = threading.Lock()
         self._events_ingested = 0
         self._events_dropped = 0
-        self._sinks_failed = 0
+        self._risks_emitted = 0
+        self._last_directive = HaltDirective()
+
+    @classmethod
+    def default(cls) -> Monitor:
+        return cls()
+
+    def ingest(self, event: StepEvent) -> None:
+        with self._metrics_lock:
+            self._events_ingested += 1
+
+    def end_episode(self, episode_id: str) -> None:
+        pass
+
+    def metrics(self) -> dict[str, Any]:
+        with self._metrics_lock:
+            return {
+                "events_ingested": self._events_ingested,
+                "events_dropped": self._events_dropped,
+                "risks_emitted": self._risks_emitted,
+            }
+
+    def snapshot_dict(self) -> dict[str, Any]:
+        return {"version": SNAPSHOT_FORMAT_VERSION}
+
+    def snapshot(self) -> str:
+        return json.dumps(self.snapshot_dict())
+
+    def restore_dict(self, state: dict[str, Any]) -> None:
+        pass
+
+    def restore(self, payload: str) -> None:
+        self.restore_dict(json.loads(payload))

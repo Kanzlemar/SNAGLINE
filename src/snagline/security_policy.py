@@ -382,7 +382,17 @@ def _warn_shadowed_agent_allows(schema: SecurityPolicySchema) -> None:
             )
 
 
-def compile_policy(schema: SecurityPolicySchema) -> Any:
+def compile_policy(schema: SecurityPolicySchema) -> Policy:
+    """Compile a validated schema into an executable policy."""
+    _reject_unimplemented_detector_settings(schema.detector_settings)
+
+    for agent_id, a_spec in schema.agent_rules.items():
+        if not isinstance(a_spec, AgentRuleSpec):
+            raise PolicyValidationError(
+                f"Agent {agent_id!r} must have an AgentRuleSpec; got {type(a_spec).__name__!r}"
+            )
+
+    # ... (rest of existing implementation)
     """Compile a validated SecurityPolicySchema into an executable Authorization Policy."""
     # A schema built directly (not via validate_policy_dict) must hit the
     # same #783 guard: never compile a policy whose detector_settings would
